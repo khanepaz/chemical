@@ -55,6 +55,7 @@ jobs:
 
           report = {
               "file": source,
+              "sheet_count": len(wb.worksheets),
               "sheets": []
           }
 
@@ -66,11 +67,10 @@ jobs:
                   for c in ws.title
               )
 
-              csv_path = os.path.join(
-                  output,
-                  safe_name + ".csv"
-              )
+              csv_name = safe_name + ".csv"
+              csv_path = os.path.join(output, csv_name)
 
+              # Export all worksheet data to CSV
               with open(
                   csv_path,
                   "w",
@@ -86,26 +86,28 @@ jobs:
                           for cell in row
                       ])
 
-              special = []
+              # Extract ZX, ZY and ZZ
+              special_columns = []
 
               for row in ws.iter_rows(
-                  min_col=ZX_COL if False else 676,
+                  min_col=676,
                   max_col=702
               ):
                   for cell in row:
                       if cell.value is not None:
-                          special.append({
+                          special_columns.append({
                               "cell": cell.coordinate,
                               "value": clean(cell.value)
                           })
 
+              # Extract first 15 rows for structure analysis
               sample = []
 
               for row in ws.iter_rows(
                   min_row=1,
                   max_row=min(ws.max_row, 15),
                   min_col=1,
-                  max_col=min(ws.max_column, 20)
+                  max_col=min(ws.max_column, 30)
               ):
                   sample.append([
                       clean(cell.value)
@@ -114,19 +116,22 @@ jobs:
 
               report["sheets"].append({
                   "name": ws.title,
+                  "state": ws.sheet_state,
                   "max_row": ws.max_row,
                   "max_column": ws.max_column,
                   "dimensions": ws.calculate_dimension(),
                   "sample_first_15_rows": sample,
-                  "columns_ZX_to_ZZ": special,
-                  "csv_file": safe_name + ".csv"
+                  "columns_ZX_to_ZZZ": special_columns,
+                  "csv_file": csv_name
               })
 
+          # Save workbook structure
           with open(
               os.path.join(output, "structure.json"),
               "w",
               encoding="utf-8"
           ) as f:
+
               json.dump(
                   report,
                   f,
@@ -134,13 +139,20 @@ jobs:
                   indent=2
               )
 
-          print("Export completed.")
+          print("Export completed successfully.")
+          print("Sheets:", len(wb.worksheets))
           PY
 
       - name: Commit extracted data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           git add export/
-          git diff --cached --quiet || git commit -m "Export Excel workbook data"
-          git push
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Export Excel workbook data"
+            git push
+          fi
