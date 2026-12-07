@@ -1,0 +1,146 @@
+
+name: Export Excel Workbook
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'Report.xlsx'
+      - '.github/workflows/export-workbook.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install openpyxl
+
+      - name: Extract workbook
+        run: |
+          python - <<'PY'
+          import openpyxl
+          import csv
+          import json
+          import os
+          from datetime import date, datetime
+
+          source = "Report.xlsx"
+          output = "export"
+
+          os.makedirs(output, exist_ok=True)
+
+          wb = openpyxl.load_workbook(
+              source,
+              data_only=True
+          )
+
+          def clean(value):
+              if isinstance(value, (date, datetime)):
+                  return value.isoformat()
+              return value
+
+          report = {
+              "file": source,
+              "sheets": []
+          }
+
+          for ws in wb.worksheets:
+              print("Processing:", ws.title)
+
+              safe_name = "".join(
+                  c if c.isalnum() or c in "-_" else "_"
+                  for c in ws.title
+              )
+
+              csv_path = os.path.join(
+                  output,
+                  safe_name + ".csv"
+              )
+
+              with open(
+                  csv_path,
+                  "w",
+                  newline="",
+                  encoding="utf-8-sig"
+              ) as f:
+
+                  writer = csv.writer(f)
+
+                  for row in ws.iter_rows():
+                      writer.writerow([
+                          clean(cell.value)
+                          for cell in row
+                      ])
+
+              special = []
+
+              for row in ws.iter_rows(
+                  min_col=ZX_COL if False else 676,
+                  max_col=702
+              ):
+                  for cell in row:
+                      if cell.value is not None:
+                          special.append({
+                              "cell": cell.coordinate,
+                              "value": clean(cell.value)
+                          })
+
+              sample = []
+
+              for row in ws.iter_rows(
+                  min_row=1,
+                  max_row=min(ws.max_row, 15),
+                  min_col=1,
+                  max_col=min(ws.max_column, 20)
+              ):
+                  sample.append([
+                      clean(cell.value)
+                      for cell in row
+                  ])
+
+              report["sheets"].append({
+                  "name": ws.title,
+                  "max_row": ws.max_row,
+                  "max_column": ws.max_column,
+                  "dimensions": ws.calculate_dimension(),
+                  "sample_first_15_rows": sample,
+                  "columns_ZX_to_ZZ": special,
+                  "csv_file": safe_name + ".csv"
+              })
+
+          with open(
+              os.path.join(output, "structure.json"),
+              "w",
+              encoding="utf-8"
+          ) as f:
+              json.dump(
+                  report,
+                  f,
+                  ensure_ascii=False,
+                  indent=2
+              )
+
+          print("Export completed.")
+          PY
+
+      - name: Commit extracted data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add export/
+          git diff --cached --quiet || git commit -m "Export Excel workbook data"
+          git push
